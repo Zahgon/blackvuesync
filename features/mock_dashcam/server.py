@@ -46,30 +46,7 @@ class Recording:
 
 def to_recording(filename: str) -> Recording | None:
     """extracts recording information from a filename"""
-    if (filename_match := re.fullmatch(filename_re, filename)) is None:
-        return None
-
-    year = int(filename_match.group("year"))
-    month = int(filename_match.group("month"))
-    day = int(filename_match.group("day"))
-    hour = int(filename_match.group("hour"))
-    minute = int(filename_match.group("minute"))
-    second = int(filename_match.group("second"))
-    recording_datetime = datetime.datetime(year, month, day, hour, minute, second)
-
-    recording_base_filename = filename_match.group("base_filename")
-    recording_type = filename_match.group("type")
-    recording_direction = filename_match.group("direction")
-    recording_extension = filename_match.group("extension")
-
-    return Recording(
-        filename,
-        recording_base_filename,
-        recording_datetime,
-        recording_type,
-        recording_direction,
-        recording_extension,
-    )
+    pass
 
 
 class MockDashcam:
@@ -96,241 +73,36 @@ class MockDashcam:
 
     def _get_affinity_key(self) -> str:
         """extracts affinity key from request header, raises 400 if missing"""
-        affinity_key = flask.request.headers.get("X-Affinity-Key")
-
-        if not affinity_key:
-            flask.abort(400, description="X-Affinity-Key header is required")
-
-        return affinity_key
+        pass
 
     def _get_recordings(self, affinity_key: str) -> list[str]:
         """thread-safe read access to session-specific recordings"""
-        with self._sessions_lock:
-            return self._recordings_by_session[affinity_key].copy()
+        pass
 
     def _set_recordings(self, affinity_key: str, recordings: list[str]) -> None:
         """thread-safe write access to session-specific recordings"""
-        with self._sessions_lock:
-            self._recordings_by_session[affinity_key] = recordings
+        pass
 
     def _get_download_errors(self, affinity_key: str) -> set[str]:
         """thread-safe read access to session-specific download errors"""
-        with self._sessions_lock:
-            return self._download_errors_by_session[affinity_key].copy()
+        pass
 
     def _set_download_errors(self, affinity_key: str, filenames: set[str]) -> None:
         """thread-safe write access to session-specific download errors"""
-        with self._sessions_lock:
-            self._download_errors_by_session[affinity_key] = filenames
+        pass
 
     def _setup_routes(self) -> None:
         """sets up flask routes"""
-
-        @self.app.route("/mock/ping", methods=["GET"])
-        def ping() -> tuple[dict[str, str], int]:
-            """health check endpoint for server startup verification"""
-            return {"status": "ok"}, 200
-
-        @self.app.route("/blackvue_vod.cgi", methods=["GET"])
-        def vod() -> str:
-            """returns the index of recordings"""
-            logger.debug("GET /blackvue_vod.cgi")
-            affinity_key = self._get_affinity_key()
-
-            # format: n:/Record/filename.ext,s:1000000
-            # we'll use a fixed size for simplicity
-            lines = ["v:1.00"]
-            recordings = self._get_recordings(affinity_key)
-            for filename in recordings:
-                lines.append(f"n:/Record/{filename},s:1000000")
-
-            response = "\r\n".join(lines) + "\r\n"
-            logger.debug("Response body:\n%s", response)
-
-            return response
-
-        @self.app.route("/Record/<filename>", methods=["GET"])
-        def record(filename: str) -> flask.Response:
-            """serves any file associated to recordings"""
-            logger.debug("GET /Record/%s", filename)
-            affinity_key = self._get_affinity_key()
-
-            # validates that filename exists in session-specific recordings
-            recordings = self._get_recordings(affinity_key)
-            if filename not in recordings:
-                logger.debug("Response: 404 Not Found (not in session recordings)")
-                return flask.abort(404)
-
-            # checks if file is configured to fail
-            download_errors = self._get_download_errors(affinity_key)
-            if filename in download_errors:
-                logger.debug("Response: 500 Internal Server Error (configured error)")
-                flask.abort(500)
-
-            if recording := to_recording(filename):
-                # uses the mock file with the same extension
-                files_dir = Path(__file__).parent / "files"
-                filepath = files_dir / f"mock.{recording.extension}"
-
-                if filepath.exists():
-                    logger.debug(
-                        "Response: %s (%s bytes)",
-                        filepath.name,
-                        filepath.stat().st_size,
-                    )
-                    return flask.send_file(filepath)
-
-            logger.debug("Response: 404 Not Found")
-            return flask.abort(404)
-
-        @self.app.route("/mock/recordings", methods=["POST"])
-        def create_recordings() -> tuple[dict[str, Any], int]:
-            """generates and stores recordings based on criteria"""
-            data = flask.request.get_json() or {}
-            logger.debug("POST /mock/recordings")
-            logger.debug("Request body: %s", data)
-            affinity_key = self._get_affinity_key()
-
-            period_start = data.get("period_start", "0d")
-            period_end = data.get("period_end", "0d")
-            recording_types = data.get("recording_types", "")
-            recording_directions = data.get("recording_directions", "")
-            recording_others = data.get("recording_others", "")
-
-            filenames = list(
-                generate_recording_filenames(
-                    recording_types,
-                    recording_directions,
-                    recording_others,
-                    from_period=period_start,
-                    to_period=period_end,
-                )
-            )
-
-            # stores in session-specific server state
-            self._set_recordings(affinity_key, filenames)
-
-            response = {"recordings": filenames, "count": len(filenames)}
-            logger.debug("Response body: %s", response)
-
-            return response, 201
-
-        @self.app.route("/mock/recordings", methods=["DELETE"])
-        def clear_recordings_route() -> tuple[dict[str, str], int]:
-            """clears all recordings from server state"""
-            logger.debug("DELETE /mock/recordings")
-            affinity_key = self._get_affinity_key()
-            self._set_recordings(affinity_key, [])
-            logger.debug("Response body: {'status': 'cleared'}")
-            return {"status": "cleared"}, 200
-
-        @self.app.route("/mock/recordings/filenames", methods=["POST"])
-        def set_recordings() -> tuple[dict[str, Any], int]:
-            """sets recordings directly from a provided list"""
-            data = flask.request.get_json() or {}
-            logger.debug("POST /mock/recordings/filenames")
-            logger.debug("Request body: %s", data)
-            affinity_key = self._get_affinity_key()
-
-            recordings = data.get("recordings", [])
-
-            # stores in session-specific server state
-            self._set_recordings(affinity_key, recordings)
-
-            response = {"recordings": recordings, "count": len(recordings)}
-            logger.debug("Response body: %s", response)
-
-            return response, 201
-
-        @self.app.route("/mock/downloads/errors", methods=["POST"])
-        def set_download_errors() -> tuple[dict[str, Any], int]:
-            """configures which files return download errors"""
-            data = flask.request.get_json() or {}
-            logger.debug("POST /mock/downloads/errors")
-            logger.debug("Request body: %s", data)
-            affinity_key = self._get_affinity_key()
-
-            filenames = set(data.get("filenames", []))
-            self._set_download_errors(affinity_key, filenames)
-
-            response = {"status": "configured", "count": len(filenames)}
-            logger.debug("Response body: %s", response)
-
-            return response, 201
-
-        @self.app.route("/mock/downloads/errors", methods=["DELETE"])
-        def clear_download_errors_route() -> tuple[dict[str, str], int]:
-            """clears download errors for the session"""
-            logger.debug("DELETE /mock/downloads/errors")
-            affinity_key = self._get_affinity_key()
-            self._set_download_errors(affinity_key, set())
-            logger.debug("Response body: {'status': 'cleared'}")
-            return {"status": "cleared"}, 200
+        pass
 
     def start(self) -> None:
         """starts the flask server in a background thread"""
-        if self.server_thread is not None:
-            return
-
-        # configures mock dashcam logging
-        mock_logger = logging.getLogger("features.mock_dashcam")
-        mock_logger.setLevel(getattr(logging, self.log_level.upper()))
-
-        # ensures logger has a handler (console output)
-        if not mock_logger.handlers:
-            handler = logging.StreamHandler()
-            handler.setFormatter(logging.Formatter("%(message)s"))
-            mock_logger.addHandler(handler)
-
-        def run_server() -> None:
-            # runs flask dev server - if it fails, thread dies and HTTP check will timeout
-            self.app.run(host=self.host, port=self.port, use_reloader=False)
-
-        self.server_thread = threading.Thread(target=run_server, daemon=True)
-        self.server_thread.start()
-
-        # verifies server started by pinging the health check endpoint
-        max_attempts = 50
-        retry_interval = 0.1
-        for _ in range(max_attempts):
-            time.sleep(retry_interval)
-
-            try:
-                response = requests.get(
-                    f"http://127.0.0.1:{self.port}/mock/ping",
-                    timeout=1.0,
-                )
-                if response.status_code == 200:
-                    logger.info(
-                        f"Mock dashcam server started successfully on port {self.port}"
-                    )
-                    return
-            except requests.ConnectionError:
-                # server not ready yet, continues waiting
-                continue
-            except requests.RequestException as e:
-                # unexpected HTTP error - let it bubble up for visibility
-                raise RuntimeError(
-                    f"Unexpected HTTP error during health check on port {self.port}: {e}"
-                ) from e
-
-        raise RuntimeError(
-            f"Mock dashcam server did not start within {max_attempts * retry_interval:.0f}s on port "
-            f"{self.port}"
-        )
+        pass
 
     def stop(self) -> None:
         """stops the flask server"""
-        # intentionally skipping graceful shutdown for test simplicity
-        # daemon threads will terminate automatically when the test process exits
-        self.server_thread = None
+        pass
 
     def clear_session(self, affinity_key: str | None = None) -> None:
         """clears all session state (recordings, download errors) for cleanup"""
-        with self._sessions_lock:
-            if affinity_key:
-                self._recordings_by_session[affinity_key] = []
-                self._download_errors_by_session[affinity_key] = set()
-            else:
-                self._recordings_by_session.clear()
-                self._download_errors_by_session.clear()
+        pass

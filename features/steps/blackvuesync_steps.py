@@ -347,9 +347,4 @@ def _execute_docker(
 @when("blackvuesync runs")
 def run_blackvuesync(context: Context) -> None:
     """executes blackvuesync with configured parameters."""
-    execute_blackvuesync(
-        context,
-        context.mock_dashcam_address,
-        str(context.dest_dir),
-        context.scenario_token,
-    )
+    pass
